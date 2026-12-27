@@ -35,7 +35,7 @@ import type {
  *
  * ```typescript
  * const where = userFilter({ name: 'John' });
- * // where = { sql: 'name = @name', params: { name: 'John' } }
+ * // where = { sql: '`name` = @name', params: { name: 'John' } }
  *
  * // Use with @google-cloud/bigquery:
  * const [rows] = await bigquery.query({
