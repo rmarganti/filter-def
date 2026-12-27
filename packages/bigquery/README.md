@@ -235,7 +235,7 @@ const userFilter = bigqueryFilter<User>().def({
 });
 ```
 
-Custom filter param names must not clash with any other param in the same query. If they do, the filter throws instead of silently overwriting a value. Using the filter key as the param name (as above) is the easiest way to stay unique.
+Custom filters can share a param (e.g. `@tenant`) as long as the name, including its casing, and value are identical. Otherwise, reusing another param's name in the same query throws instead of silently overwriting a value. Values are compared with `Object.is`, so arrays and dates must be the same instance. Using the filter key as the param name (as above) is the easiest way to stay unique.
 
 ## Type Utilities
 

@@ -1131,7 +1131,42 @@ describe("Param names never collide", () => {
         );
     });
 
-    it("throws when two custom filters share a param name", () => {
+    it("lets custom filters share a param with the same value", () => {
+        const filter = bigqueryFilter<Row>().def({
+            min: (min: number): BigQueryFilterResult => ({
+                sql: "name = @tenant AND x >= @min",
+                params: { tenant: "T", min },
+            }),
+            max: (max: number): BigQueryFilterResult => ({
+                sql: "name = @tenant AND x <= @max",
+                params: { tenant: "T", max },
+            }),
+        });
+
+        expect(filter({ min: 1, max: 5 })).toEqual({
+            sql: "(name = @tenant AND x >= @min) AND (name = @tenant AND x <= @max)",
+            params: { tenant: "T", min: 1, max: 5 },
+        });
+    });
+
+    it("throws when two custom filters give a param different values", () => {
+        const filter = bigqueryFilter<Row>().def({
+            one: (v: number): BigQueryFilterResult => ({
+                sql: "x = @v",
+                params: { v },
+            }),
+            two: (v: number): BigQueryFilterResult => ({
+                sql: "x_0 = @v",
+                params: { v },
+            }),
+        });
+
+        expect(() => filter({ one: 1, two: 2 })).toThrow(
+            /filter "two" uses param "@v"/,
+        );
+    });
+
+    it("throws when custom filter params differ only by case", () => {
         const filter = bigqueryFilter<Row>().def({
             one: (v: number): BigQueryFilterResult => ({
                 sql: "x = @v",
@@ -1143,7 +1178,8 @@ describe("Param names never collide", () => {
             }),
         });
 
-        expect(() => filter({ one: 1, two: 2 })).toThrow(
+        // Even with equal values, BigQuery rejects `@v` alongside `@V`.
+        expect(() => filter({ one: 1, two: 1 })).toThrow(
             /filter "two" uses param "@V"/,
         );
     });

@@ -190,7 +190,7 @@ const compileFilterDef = <Entity, TFilterDef extends BigQueryFilterDef<Entity>>(
 
         const sqlFragments: string[] = [];
         const allParams: Record<string, unknown> = {};
-        const usedParamNames = new Set<string>();
+        const usedParamNames = new Map<string, string>();
 
         for (let i = 0; i < compiledFilters.length; i++) {
             const { key, compiler } = compiledFilters[i];
@@ -437,27 +437,40 @@ const toParamName = (key: string): string => {
 
 /**
  * Merges a filter's params into the combined params, throwing if a param name
- * is already taken. Built-in filters never collide with each other, so this
- * only fires when a custom filter reuses a name.
+ * is already taken by a different value. Built-in filters never collide with
+ * each other, so this only fires when a custom filter reuses a name.
+ *
+ * `usedNames` maps each lowercased name to the name as written, since BigQuery
+ * rejects params that differ only by case.
  */
 const mergeParams = (
     target: Record<string, unknown>,
-    usedNames: Set<string>,
+    usedNames: Map<string, string>,
     params: Record<string, unknown>,
     filterKey: string,
 ): void => {
     for (const name of Object.keys(params)) {
         const normalized = name.toLowerCase();
+        const existingName = usedNames.get(normalized);
 
-        if (usedNames.has(normalized)) {
+        if (existingName !== undefined) {
+            // Same name and same value: safe to share.
+            if (
+                existingName === name &&
+                Object.is(target[name], params[name])
+            ) {
+                continue;
+            }
+
             throw new Error(
                 `@filter-def/bigquery: filter "${filterKey}" uses param "@${name}", ` +
-                    "which another filter in this query already uses. " +
+                    "which another filter in this query already uses with a " +
+                    "different value or casing. " +
                     "Give the custom filter's param a unique name.",
             );
         }
 
-        usedNames.add(normalized);
+        usedNames.set(normalized, name);
         target[name] = params[name];
     }
 };
