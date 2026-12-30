@@ -133,8 +133,19 @@ describe("Contains Filter", () => {
         const result = userFilter({ emailContains: "example.com" });
 
         expect(result).toEqual({
-            sql: "`email` LIKE @emailContains",
+            sql: "CAST(`email` AS STRING) LIKE @emailContains",
             params: { emailContains: "%example.com%" },
+        });
+    });
+
+    it("should cast the column so non-STRING types can be matched", () => {
+        const filter = bigqueryFilter<User>().def({
+            age: { kind: "contains" },
+        });
+
+        expect(filter({ age: "3" })).toEqual({
+            sql: "CAST(`age` AS STRING) LIKE @age",
+            params: { age: "%3%" },
         });
     });
 
@@ -142,7 +153,7 @@ describe("Contains Filter", () => {
         const result = userFilter({ iEmailContains: ".OrG" });
 
         expect(result).toEqual({
-            sql: "LOWER(`email`) LIKE LOWER(@iEmailContains)",
+            sql: "LOWER(CAST(`email` AS STRING)) LIKE LOWER(@iEmailContains)",
             params: { iEmailContains: "%.OrG%" },
         });
     });
@@ -375,7 +386,7 @@ describe("Combined Filters", () => {
         });
 
         expect(result).toEqual({
-            sql: "`name` LIKE @nameContains AND `age` > @ageGreaterThan AND `age` < @ageLessThan AND `isActive` = @isActive AND `phone` IS NOT NULL",
+            sql: "CAST(`name` AS STRING) LIKE @nameContains AND `age` > @ageGreaterThan AND `age` < @ageLessThan AND `isActive` = @isActive AND `phone` IS NOT NULL",
             params: {
                 nameContains: "%Doe%",
                 ageGreaterThan: 24,
@@ -392,7 +403,7 @@ describe("Combined Filters", () => {
         });
 
         expect(result).toEqual({
-            sql: "`name` LIKE @nameContains AND `isActive` = @isActive",
+            sql: "CAST(`name` AS STRING) LIKE @nameContains AND `isActive` = @isActive",
             params: { nameContains: "%Smith%", isActive: 0 },
         });
     });
@@ -517,7 +528,7 @@ describe("Boolean OR Filter", () => {
         const result = stringFilter({ containsInNameOrEmail: "Doe" });
 
         expect(result).toEqual({
-            sql: "(`name` LIKE @containsInNameOrEmail_0 OR `email` LIKE @containsInNameOrEmail_1)",
+            sql: "(CAST(`name` AS STRING) LIKE @containsInNameOrEmail_0 OR CAST(`email` AS STRING) LIKE @containsInNameOrEmail_1)",
             params: {
                 containsInNameOrEmail_0: "%Doe%",
                 containsInNameOrEmail_1: "%Doe%",
@@ -609,7 +620,7 @@ describe("Complex Boolean Filters", () => {
         });
 
         expect(result).toEqual({
-            sql: "`name` LIKE @nameContains AND (`age` < @ageOutsideRange_0 OR `age` > @ageOutsideRange_1)",
+            sql: "CAST(`name` AS STRING) LIKE @nameContains AND (`age` < @ageOutsideRange_0 OR `age` > @ageOutsideRange_1)",
             params: {
                 nameContains: "%Doe%",
                 ageOutsideRange_0: 27,
@@ -775,7 +786,7 @@ describe("Edge Cases", () => {
         const result = userFilter({ emailContains: "" });
 
         expect(result).toEqual({
-            sql: "`email` LIKE @emailContains",
+            sql: "CAST(`email` AS STRING) LIKE @emailContains",
             params: { emailContains: "%%" },
         });
     });
@@ -818,7 +829,7 @@ describe("Field Inference", () => {
         });
 
         expect(result).toEqual({
-            sql: "`email` LIKE @emailContains AND `name` LIKE @nameSearch",
+            sql: "CAST(`email` AS STRING) LIKE @emailContains AND CAST(`name` AS STRING) LIKE @nameSearch",
             params: { emailContains: "%example.com%", nameSearch: "%Doe%" },
         });
     });
@@ -931,7 +942,7 @@ describe("Nested field filtering", () => {
         });
         const result = filter({ cityContains: "port" });
         expect(result).toEqual({
-            sql: "LOWER(`address`.`city`) LIKE LOWER(@cityContains)",
+            sql: "LOWER(CAST(`address`.`city` AS STRING)) LIKE LOWER(@cityContains)",
             params: { cityContains: "%port%" },
         });
     });
