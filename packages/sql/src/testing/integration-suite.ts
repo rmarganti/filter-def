@@ -78,6 +78,19 @@ interface IntegrationSuiteOptions {
     /** Whether plain LIKE is case-sensitive (false for MySQL's default collation). */
     caseSensitiveLike: boolean;
 
+    /**
+     * Whether LIKE treats `\` as an escape character. False only for the
+     * BigQuery emulator, which matches the backslash itself, so an escaped
+     * pattern never finds its literal. (It also doesn't treat `_` as a wildcard.)
+     */
+    honorsLikeEscapes: boolean;
+
+    /**
+     * Whether array parameters can hold numbers. False only for the BigQuery
+     * emulator, which reads every array parameter as ARRAY<STRING>.
+     */
+    numericArrayParams: boolean;
+
     /** `id = 1 OR id = 2`, built with the dialect's `sql` tag. */
     idOneOrTwo: SqlFragment;
 }
@@ -93,6 +106,8 @@ export const runIntegrationSuite = ({
     sqlFilter,
     selectIds,
     caseSensitiveLike,
+    honorsLikeEscapes,
+    numericArrayParams,
     idOneOrTwo,
 }: IntegrationSuiteOptions) => {
     const userFilter = sqlFilter<User>({ columns: COLUMNS }).def({
@@ -166,7 +181,7 @@ export const runIntegrationSuite = ({
             expect(await run({ nameContains: "doe" })).toEqual([]);
         });
 
-        it("contains escapes `_`", async () => {
+        it.runIf(honorsLikeEscapes)("contains escapes `_`", async () => {
             expect(await run({ emailContains: "_" })).toEqual([3]);
         });
 
@@ -182,7 +197,7 @@ export const runIntegrationSuite = ({
             expect(await run({ ageContains: "2" })).toEqual([2, 4]);
         });
 
-        it("inArray", async () => {
+        it.runIf(numericArrayParams)("inArray", async () => {
             expect(await run({ ageIn: [25, 40, 99] })).toEqual([2, 3]);
         });
 
@@ -242,13 +257,13 @@ export const runIntegrationSuite = ({
         it("are wrapped in parentheses", async () => {
             const filter = sqlFilter<User>().def({
                 name: { kind: "eq" },
-                // Unparenthesized OR. Without wrapping, this would match id 1.
+                // Unparenthesized OR. Without wrapping, this would also match id 2.
                 idOneOrTwo: (_: boolean) => idOneOrTwo,
             });
 
             expect(
-                await selectIds(filter({ name: "Jane Doe", idOneOrTwo: true })),
-            ).toEqual([2]);
+                await selectIds(filter({ name: "John Doe", idOneOrTwo: true })),
+            ).toEqual([1]);
         });
 
         it("are skipped when they return undefined", async () => {

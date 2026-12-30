@@ -55,6 +55,8 @@ describe.skipIf(!MYSQL_URL)("mysql integration", () => {
         sqlFilter: mysqlFilter,
         // The default utf8mb4_0900_ai_ci collation makes LIKE case-insensitive.
         caseSensitiveLike: false,
+        honorsLikeEscapes: true,
+        numericArrayParams: true,
         idOneOrTwo: sql`id = 1 OR id = 2`,
         selectIds: async (where) => {
             const [rows] = await connection.execute<RowDataPacket[]>(

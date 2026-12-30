@@ -22,6 +22,9 @@ Each package is located in `packages/{name}/` with its own `package.json`, tests
 - MySQL integration tests in `@filter-def/sql` run only when `MYSQL_URL` is set:
   `docker run -d --rm --name filter-def-mysql -e MYSQL_ROOT_PASSWORD=test -e MYSQL_DATABASE=filter_def -p 33061:3306 mysql:8.4`
   then `MYSQL_URL=mysql://root:test@127.0.0.1:33061/filter_def pnpm --filter @filter-def/sql test`
+- BigQuery integration tests in `@filter-def/sql` run only when `BIGQUERY_EMULATOR_HOST` is set:
+  `docker run -d --rm --name filter-def-bigquery -p 127.0.0.1:9050:9050 ghcr.io/goccy/bigquery-emulator:0.8.1 --project=test`
+  then `BIGQUERY_EMULATOR_HOST=http://127.0.0.1:9050 pnpm --filter @filter-def/sql test`
 - Test pattern: `pnpm --filter @filter-def/in-memory test -- --run --reporter=verbose "*eq*"`
 - Type check all: `pnpm run typecheck`
 - Benchmarks: `pnpm run bench`

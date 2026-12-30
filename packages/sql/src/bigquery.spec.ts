@@ -1,6 +1,244 @@
-import { describe, expect, expectTypeOf, it } from "vitest";
+import process from "node:process";
+import { BigQuery } from "@google-cloud/bigquery";
+import { OAuth2Client } from "google-auth-library";
+import { beforeAll, describe, expect, expectTypeOf, it } from "vitest";
 import type { SqlFilterInput, SqlFragment } from "./bigquery.ts";
 import { sql, bigqueryFilter } from "./bigquery.ts";
+import {
+    exampleUsers,
+    runIntegrationSuite,
+} from "./testing/integration-suite.ts";
+
+// ----------------------------------------------------------------
+// Integration
+// ----------------------------------------------------------------
+
+/**
+ * Integration tests need the goccy/bigquery-emulator (Google's ZetaSQL), ie.
+ * `BIGQUERY_EMULATOR_HOST=http://127.0.0.1:9050`.
+ */
+const EMULATOR_HOST = process.env.BIGQUERY_EMULATOR_HOST;
+const PROJECT = "test";
+// `@filter-def/bigquery` tests use `filter_def`, possibly at the same time.
+const DATASET = "filter_def_sql";
+const USERS = `\`${PROJECT}.${DATASET}.users\``;
+const ROWS = `\`${PROJECT}.${DATASET}.rows\``;
+
+interface Row {
+    id: number;
+    name: string;
+    tier: string;
+    order: string;
+    group: string;
+    a: { b: string };
+    a_b: string;
+    label: string;
+}
+
+const stringifyParamValues = (body: unknown): unknown =>
+    body &&
+    JSON.parse(
+        JSON.stringify(body, (key, value) =>
+            key === "value" && typeof value === "number"
+                ? String(value)
+                : value,
+        ),
+    );
+
+describe.skipIf(!EMULATOR_HOST)("bigquery integration (emulator)", () => {
+    let bigquery: BigQuery;
+
+    const selectIds = async (
+        table: string,
+        where: SqlFragment,
+    ): Promise<number[]> => {
+        const { query, params } =
+            sql`WHERE id > ${0} AND ${where} AND name <> ${"nobody"} ORDER BY id`;
+        const [rows] = await bigquery.query({
+            query: `SELECT id FROM ${table} ${query}`,
+            params,
+        });
+        return rows.map((row: { id: number }) => Number(row.id));
+    };
+
+    beforeAll(async () => {
+        const authClient = new OAuth2Client();
+        authClient.setCredentials({ access_token: "emulator" });
+
+        bigquery = new BigQuery({
+            projectId: PROJECT,
+            apiEndpoint: EMULATOR_HOST,
+            authClient,
+        });
+
+        // The client sends numeric parameter values as JSON numbers. BigQuery
+        // accepts those, but the emulator only decodes strings
+        // (https://github.com/goccy/bigquery-emulator/pull/526). Parameter
+        // types are left as the client inferred them.
+        bigquery.interceptors.push({
+            request: (options) => ({
+                ...options,
+                uri: "uri" in options ? options.uri : options.url,
+                json: stringifyParamValues(options.json),
+            }),
+        });
+
+        await bigquery.dataset(DATASET).get({ autoCreate: true });
+
+        await bigquery.query(`DROP TABLE IF EXISTS ${USERS}`);
+        await bigquery.query(`
+            CREATE TABLE ${USERS} (
+                id INT64, name STRING, email STRING, age INT64, phone STRING,
+                is_active INT64, score INT64, \`order\` INT64
+            )
+        `);
+        for (const u of exampleUsers) {
+            await bigquery.query({
+                query: `INSERT INTO ${USERS} (id, name, email, age, phone, is_active, score, \`order\`)
+                    VALUES (@id, @name, @email, @age, @phone, @isActive, @score, @order)`,
+                params: u,
+                // The client can't infer a type for null.
+                types: { phone: "STRING" },
+            });
+        }
+
+        await bigquery.query(`DROP TABLE IF EXISTS ${ROWS}`);
+        await bigquery.query(`
+            CREATE TABLE ${ROWS} (
+                id INT64, name STRING, tier STRING, \`order\` STRING,
+                \`group\` STRING, a STRUCT<b STRING>, a_b STRING, label STRING,
+                addr STRUCT<city STRING>
+            )
+        `);
+        await bigquery.query(`
+            INSERT INTO ${ROWS} (id, name, tier, \`order\`, \`group\`, a, a_b, label, addr) VALUES
+                (1, 'Alice', 'gold',     '1', 'x', STRUCT('p'), 'q', '50% off', STRUCT('NYC')),
+                (2, 'Bob',   'gold',     '2', 'y', STRUCT('q'), 'q', '500 apples', STRUCT('LA')),
+                (3, 'Bob',   'silver',   '3', 'x', STRUCT('p'), 'z', 'snake_case', STRUCT('NYC')),
+                (4, 'Carol', 'platinum', '4', 'y', STRUCT('z'), 'z', 'snakeXcase', STRUCT('LA')),
+                (5, 'Dave',  'silver',   '5', 'x', STRUCT('z'), 'z', 'C:\\\\dir', STRUCT('SF'))
+        `);
+    }, 60_000);
+
+    runIntegrationSuite({
+        sqlFilter: bigqueryFilter,
+        caseSensitiveLike: true,
+        // Real BigQuery does: https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/operators#like_operator
+        honorsLikeEscapes: false,
+        // Fix pending: https://github.com/goccy/bigquery-emulator/pull/525
+        // Until then, "queries reserved-word columns" covers string arrays.
+        numericArrayParams: false,
+        idOneOrTwo: sql`id = 1 OR id = 2`,
+        selectIds: (where) => selectIds(USERS, where),
+    });
+
+    describe("bigquery specifics", () => {
+        const ids = (where: SqlFragment) => selectIds(ROWS, where);
+
+        it("custom filter OR stays inside its own group", async () => {
+            const filter = bigqueryFilter<Row>().def({
+                name: { kind: "eq" },
+                vip: (_: boolean) =>
+                    sql`tier = ${"gold"} OR tier = ${"platinum"}`,
+            });
+
+            // Only gold/platinum Bobs. Unwrapped, this would return 2, 4
+            // (`name = 'Bob' AND tier = 'gold' OR tier = 'platinum'`).
+            expect(await ids(filter({ vip: true, name: "Bob" }))).toEqual([2]);
+        });
+
+        it("queries reserved-word columns", async () => {
+            const filter = bigqueryFilter<Row>().def({
+                order: { kind: "gte" },
+                group: { kind: "eq" },
+                orderIn: { kind: "inArray", field: "order" },
+            });
+
+            expect(await ids(filter({ order: "2", group: "x" }))).toEqual([
+                3, 5,
+            ]);
+            expect(await ids(filter({ orderIn: ["1", "4"] }))).toEqual([1, 4]);
+        });
+
+        it("resolves nested STRUCT paths", async () => {
+            const filter = bigqueryFilter<Row>().def({
+                ab: { kind: "eq", field: "a.b" },
+            });
+
+            expect(await ids(filter({ ab: "p" }))).toEqual([1, 3]);
+        });
+
+        it("resolves nested paths under a renamed parent", async () => {
+            const filter = bigqueryFilter<{ address: { city: string } }>({
+                columns: { address: "addr" },
+            }).def({
+                city: { kind: "eq", field: "address.city" },
+            });
+
+            expect(await ids(filter({ city: "NYC" }))).toEqual([1, 3]);
+        });
+
+        it("`a.b` and `a_b` keep their own values", async () => {
+            const filter = bigqueryFilter<Row>().def({
+                "a.b": { kind: "eq" },
+                a_b: { kind: "eq" },
+            });
+
+            // Sharing one param would make this a.b = 'q' AND a_b = 'q' -> [2].
+            expect(await ids(filter({ "a.b": "p", a_b: "q" }))).toEqual([1]);
+        });
+
+        it("boolean sub-params don't clash with a filter named like them", async () => {
+            const filter = bigqueryFilter<Row>().def({
+                order: {
+                    kind: "and",
+                    conditions: [
+                        { kind: "gte", field: "order" },
+                        { kind: "lte", field: "order" },
+                    ],
+                },
+                order_0: { kind: "neq", field: "name" },
+            });
+
+            expect(await ids(filter({ order: "3", order_0: "Alice" }))).toEqual(
+                [3],
+            );
+        });
+
+        it("case-variant keys get distinct params", async () => {
+            const filter = bigqueryFilter<Row>().def({
+                name: { kind: "eq" },
+                NAME: { kind: "neq", field: "tier" },
+            });
+
+            expect(await ids(filter({ name: "Bob", NAME: "gold" }))).toEqual([
+                3,
+            ]);
+        });
+
+        // The emulator can't match an escaped pattern (see
+        // `honorsLikeEscapes`), so this only checks the half it can show: `%`
+        // in the search text is no wildcard.
+        it("contains treats `%` in the search text literally", async () => {
+            const filter = bigqueryFilter<Row>().def({
+                label: { kind: "contains" },
+                labelCi: {
+                    kind: "contains",
+                    field: "label",
+                    caseInsensitive: true,
+                },
+            });
+
+            // Unescaped, "50%" would also match row 2, "500 apples".
+            expect(await ids(filter({ label: "50%" }))).not.toContain(2);
+            expect(await ids(filter({ labelCi: "50%" }))).not.toContain(2);
+        });
+    });
+});
+
+// ----------------------------------------------------------------
+// Generated SQL
+// ----------------------------------------------------------------
 
 interface Employee {
     name: string;

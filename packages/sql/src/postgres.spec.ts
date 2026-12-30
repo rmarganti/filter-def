@@ -44,6 +44,8 @@ describe("postgres integration", () => {
     runIntegrationSuite({
         sqlFilter: postgresFilter,
         caseSensitiveLike: true,
+        honorsLikeEscapes: true,
+        numericArrayParams: true,
         idOneOrTwo: sql`id = 1 OR id = 2`,
         selectIds: async (where) => {
             const query = sql`SELECT id FROM users WHERE id > ${0} AND ${where} AND name <> ${"nobody"} ORDER BY id`;

@@ -43,7 +43,9 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.16",
+    "@google-cloud/bigquery": "^8.1.1",
     "@types/node": "^24.10.1",
+    "google-auth-library": "^10.5.0",
     "mysql2": "^3.24.6",
     "tsdown": "^0.16.0",
     "typescript": "^5.9.3",

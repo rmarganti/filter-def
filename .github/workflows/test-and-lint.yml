@@ -52,7 +52,25 @@ jobs:
       - name: Type check
         run: pnpm run typecheck
 
+      # Not under `services:`, which can't pass the `--project` argument.
+      - name: Start BigQuery emulator
+        run: |
+          docker run -d --name bigquery-emulator -p 127.0.0.1:9050:9050 \
+            ghcr.io/goccy/bigquery-emulator:0.8.1 --project=test
+
+          for _ in $(seq 60); do
+            if curl -fs --max-time 2 -o /dev/null http://127.0.0.1:9050/bigquery/v2/projects/test/datasets; then
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "::error::BigQuery emulator was not ready in time"
+          docker logs bigquery-emulator
+          exit 1
+
       - name: Run tests
         run: pnpm run test -- --run
         env:
           MYSQL_URL: mysql://root:test@127.0.0.1:3306/filter_def
+          BIGQUERY_EMULATOR_HOST: http://127.0.0.1:9050
