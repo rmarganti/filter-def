@@ -1,5 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { integer, pgTable, serial, text } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
 import {
@@ -225,6 +225,11 @@ describe("Contains Filter", () => {
             caseInsensitive: true,
         },
         nameContains: { kind: "contains", field: "name" },
+        iNameContains: {
+            kind: "contains",
+            field: "name",
+            caseInsensitive: true,
+        },
     });
 
     it("should filter by substring match", async () => {
@@ -262,8 +267,53 @@ describe("Contains Filter", () => {
             emailContains?: string;
             iEmailContains?: string;
             nameContains?: string;
+            iNameContains?: string;
         }>();
     });
+
+    // Each decoy matches if the special character isn't escaped.
+    const specialCharacterCases = [
+        { character: "%", match: "50% off", decoy: "500 off" },
+        { character: "_", match: "a_b", decoy: "aXb" },
+        { character: "\\", match: "c\\d", decoy: "cd" },
+        { character: "!", match: "e!f", decoy: "ef" },
+    ];
+
+    it.each(specialCharacterCases)(
+        "should match $character literally",
+        async ({ match, decoy }) => {
+            await db.insert(usersTable).values(
+                [match, decoy].map((name) => ({
+                    ...exampleUsers[0],
+                    name,
+                })),
+            );
+
+            const where = userFilter({ nameContains: match });
+            const result = await db.select().from(usersTable).where(where);
+
+            expect(result.map((u) => u.name)).toEqual([match]);
+        },
+    );
+
+    it.each(specialCharacterCases)(
+        "should match $character literally when case-insensitive",
+        async ({ match, decoy }) => {
+            await db.insert(usersTable).values(
+                [match, decoy].map((name) => ({
+                    ...exampleUsers[0],
+                    name,
+                })),
+            );
+
+            const where = userFilter({
+                iNameContains: match.toUpperCase(),
+            });
+            const result = await db.select().from(usersTable).where(where);
+
+            expect(result.map((u) => u.name)).toEqual([match]);
+        },
+    );
 });
 
 describe("InArray Filter", () => {
@@ -1110,6 +1160,70 @@ describe("Custom Filters", () => {
             ageDivisibleBy?: number;
             optionalFilter?: string | null;
         }>();
+    });
+
+    describe("containing OR", () => {
+        const scoreIn = ([a, b]: [number, number]) =>
+            sql`${usersTable.score} = ${a} OR ${usersTable.score} = ${b}`;
+        const johnOrJaneScore: [number, number] = [85, 92];
+
+        // `AND` binds tighter than `OR`, so each case picks the user that
+        // exposes a leaking `OR` for its filter order.
+        it("should not leak into a filter before it", async () => {
+            const userFilter = drizzleFilter(usersTable).def({
+                name: { kind: "eq" },
+                scoreIn,
+            });
+
+            const where = userFilter({
+                name: "John Doe",
+                scoreIn: johnOrJaneScore,
+            });
+            const result = await db.select().from(usersTable).where(where);
+
+            expect(result.map((u) => u.name)).toEqual(["John Doe"]);
+        });
+
+        it("should not leak into a filter after it", async () => {
+            const userFilter = drizzleFilter(usersTable).def({
+                scoreIn,
+                name: { kind: "eq" },
+            });
+
+            const where = userFilter({
+                name: "Jane Doe",
+                scoreIn: johnOrJaneScore,
+            });
+            const result = await db.select().from(usersTable).where(where);
+
+            expect(result.map((u) => u.name)).toEqual(["Jane Doe"]);
+        });
+
+        it("should not leak into the caller's own conditions", async () => {
+            const userFilter = drizzleFilter(usersTable).def({ scoreIn });
+
+            const where = and(
+                eq(usersTable.name, "John Doe"),
+                userFilter({ scoreIn: johnOrJaneScore }),
+            );
+            const result = await db.select().from(usersTable).where(where);
+
+            expect(result.map((u) => u.name)).toEqual(["John Doe"]);
+        });
+    });
+
+    it("should skip a custom filter that returns undefined", async () => {
+        const userFilter = drizzleFilter(usersTable).def({
+            name: { kind: "eq" },
+            skipped: (_: boolean) => undefined,
+        });
+
+        expect(userFilter({ skipped: true })).toBeUndefined();
+
+        const where = userFilter({ name: "John Doe", skipped: true });
+        const result = await db.select().from(usersTable).where(where);
+
+        expect(result.map((u) => u.name)).toEqual(["John Doe"]);
     });
 });
 

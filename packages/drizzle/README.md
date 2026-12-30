@@ -118,6 +118,16 @@ adapter, since Drizzle operates on flat table columns. Using a dot-separated
 path will throw a runtime error. For nested data (e.g., JSON columns), use a
 custom filter with Drizzle's JSON operators.
 
+### Contains
+
+The search text is matched literally: `%`, `_` and `\` have no special meaning.
+Wildcards are escaped with `!`:
+
+```typescript
+const where = userFilter({ emailContains: "a_b" });
+// "users"."email" like '%a!_b%' escape '!'
+```
+
 ### Case-Insensitive Contains
 
 Use `caseInsensitive: true` to use `ILIKE` instead of `LIKE`:
@@ -165,7 +175,9 @@ const where = userFilter({
 
 ### Custom Filters
 
-Custom filters receive the input value and return a Drizzle `SQL` expression:
+Custom filters receive the input value and return a Drizzle `SQL` expression.
+The expression is wrapped in parentheses, so an `OR` inside it can't affect
+other conditions:
 
 ```typescript
 import { sql, eq, exists } from "drizzle-orm";
