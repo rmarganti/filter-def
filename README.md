@@ -214,7 +214,7 @@ const employeeFilter = inMemoryFilter<Employee>().def({
 });
 ```
 
-Nested fields are supported by `@filter-def/in-memory` and `@filter-def/bigquery`. `@filter-def/drizzle` does not support nested fields and will throw an error, since Drizzle operates on flat table columns.
+Nested fields are supported by `@filter-def/in-memory`, `@filter-def/bigquery`, and `@filter-def/sql/bigquery`. `@filter-def/drizzle` does not support nested fields and will throw an error, since Drizzle operates on flat table columns.
 
 ## Type Utilities
 
