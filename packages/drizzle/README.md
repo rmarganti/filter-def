@@ -128,6 +128,27 @@ const where = userFilter({ emailContains: "a_b" });
 // "users"."email" like '%a!_b%' escape '!'
 ```
 
+Columns that aren't text, like numbers, dates, UUIDs and enums, are matched by
+their text form. Postgres needs a cast for this; MySQL and SQLite convert the
+column themselves:
+
+```typescript
+const userFilter = drizzleFilter(usersTable).def({
+    age: { kind: "contains" },
+});
+
+const where = userFilter({ age: "3" });
+// Postgres: cast("users"."age" as text) like '%3%' escape '!'
+```
+
+The database decides the text form, so dates and floats may not match
+JavaScript's `String()`.
+
+On Postgres, `customType` columns are only cast when their SQL type is a
+built-in non-text type (e.g. `numeric`) or an array. Others, such as `citext`,
+are matched as they are. If `LIKE` doesn't support the type, use a custom filter
+with your own cast.
+
 ### Case-Insensitive Contains
 
 Use `caseInsensitive: true` to use `ILIKE` instead of `LIKE`:
@@ -369,6 +390,7 @@ const searchResults = await searchProducts(db, {
 
 - `contains` uses `LIKE` (case-sensitive) by default
 - `contains` with `caseInsensitive: true` uses `ILIKE`
+- `contains` casts non-text columns to `text`
 - All Drizzle PostgreSQL operators are supported
 
 ### MySQL / SQLite

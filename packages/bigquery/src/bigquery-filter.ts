@@ -319,9 +319,12 @@ const compilePrimitiveFilter = <Entity>(
         case "contains": {
             const paramName = allocateParamName(key);
             const containsFilter = filterField as ContainsFilter<Entity>;
+            // `LIKE` rejects non-STRING columns, and the column's type isn't
+            // known here, so always cast.
+            const text = `CAST(${column} AS STRING)`;
             const sql = containsFilter.caseInsensitive
-                ? `LOWER(${column}) LIKE LOWER(@${paramName})`
-                : `${column} LIKE @${paramName}`;
+                ? `LOWER(${text}) LIKE LOWER(@${paramName})`
+                : `${text} LIKE @${paramName}`;
 
             return (filterValue) => ({
                 sql,

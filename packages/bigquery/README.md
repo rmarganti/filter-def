@@ -91,22 +91,24 @@ const noInput = userFilter();
 
 ### Primitive Filters
 
-| Kind        | SQL Output                    | Description                      |
-| ----------- | ----------------------------- | -------------------------------- |
-| `eq`        | `` `col` = @param ``          | Exact equality                   |
-| `neq`       | `` `col` != @param ``         | Not equal                        |
-| `contains`  | `` `col` LIKE @param ``       | String contains (case-sensitive) |
-| `inArray`   | `` `col` IN UNNEST(@param) `` | Value in array                   |
-| `gt`        | `` `col` > @param ``          | Greater than                     |
-| `gte`       | `` `col` >= @param ``         | Greater than or equal            |
-| `lt`        | `` `col` < @param ``          | Less than                        |
-| `lte`       | `` `col` <= @param ``         | Less than or equal               |
-| `isNull`    | `` `col` IS NULL ``           | Check null (no param)            |
-| `isNotNull` | `` `col` IS NOT NULL ``       | Check not null (no param)        |
+| Kind        | SQL Output                            | Description                      |
+| ----------- | ------------------------------------- | -------------------------------- |
+| `eq`        | `` `col` = @param ``                  | Exact equality                   |
+| `neq`       | `` `col` != @param ``                 | Not equal                        |
+| `contains`  | ``CAST(`col` AS STRING) LIKE @param`` | String contains (case-sensitive) |
+| `inArray`   | `` `col` IN UNNEST(@param) ``         | Value in array                   |
+| `gt`        | `` `col` > @param ``                  | Greater than                     |
+| `gte`       | `` `col` >= @param ``                 | Greater than or equal            |
+| `lt`        | `` `col` < @param ``                  | Less than                        |
+| `lte`       | `` `col` <= @param ``                 | Less than or equal               |
+| `isNull`    | `` `col` IS NULL ``                   | Check null (no param)            |
+| `isNotNull` | `` `col` IS NOT NULL ``               | Check not null (no param)        |
 
 Column names are always quoted with backticks, so reserved words like `order` or `group` work as-is.
 
 `contains` matches its input literally: `%`, `_` and `\` are escaped, so searching for `50%` won't match `500`.
+
+Columns are cast to `STRING`, so `contains` also works on numbers, dates and other types BigQuery can cast. BigQuery decides the text form, so dates and floats may not match JavaScript's `String()`.
 
 #### Param names
 
@@ -170,7 +172,7 @@ const filter = bigqueryFilter<User>().def({
     nameSearch: {
         kind: "contains",
         field: "name",
-        caseInsensitive: true, // Uses LOWER(column) LIKE LOWER(@param)
+        caseInsensitive: true, // Uses LOWER(CAST(column AS STRING)) LIKE LOWER(@param)
     },
 });
 ```
@@ -201,7 +203,7 @@ const filter = bigqueryFilter<User>().def({
 });
 
 const where = userFilter({
-    searchTerm: "john", // (`name` LIKE @searchTerm_0 OR `email` LIKE @searchTerm_1)
+    searchTerm: "john", // (CAST(`name` AS STRING) LIKE @searchTerm_0 OR CAST(`email` AS STRING) LIKE @searchTerm_1)
     ageRange: 30, // (`age` >= @ageRange_0 AND `age` <= @ageRange_1)
 });
 ```

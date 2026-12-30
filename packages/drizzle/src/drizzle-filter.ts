@@ -17,6 +17,7 @@ import {
     gte,
     ilike,
     inArray,
+    is,
     isNotNull,
     isNull,
     like,
@@ -26,6 +27,7 @@ import {
     or,
     sql,
 } from "drizzle-orm";
+import { PgColumn, PgCustomColumn } from "drizzle-orm/pg-core";
 
 // ----------------------------------------------------------------
 // Entry Point
@@ -318,8 +320,11 @@ const compilePrimitiveFilter = <Entity>(
         case "contains": {
             const containsFilter = filterField as ContainsFilter<Entity>;
             const operator = containsFilter.caseInsensitive ? ilike : like;
+            const operand = needsTextCast(column)
+                ? sql`cast(${column} as text)`
+                : column;
             return (filterValue) =>
-                sql`${operator(column, containsPattern(filterValue))} escape '!'`;
+                sql`${operator(operand, containsPattern(filterValue))} escape '!'`;
         }
 
         case "inArray":
@@ -358,3 +363,37 @@ const compilePrimitiveFilter = <Entity>(
  */
 const containsPattern = (filterValue: unknown): string =>
     `%${String(filterValue).replace(/[!%_]/g, "!$&")}%`;
+
+/**
+ * Whether a column must be cast to text before `LIKE`. Only Postgres needs it:
+ * MySQL and SQLite convert the column themselves.
+ *
+ * Text columns are left alone, since a cast can stop Postgres using an index.
+ */
+const needsTextCast = (column: Column): boolean => {
+    if (!is(column, PgColumn)) return false;
+
+    const sqlType = column.getSQLType().toLowerCase();
+
+    // Drizzle 1.0 reports an array as its element type plus `dimensions`;
+    // earlier versions append `[]` to the SQL type.
+    const { dimensions } = column as { dimensions?: number };
+    if (dimensions || sqlType.endsWith("]")) return true;
+
+    // A custom type can be anything, including `citext` or a domain over it,
+    // where a cast would lose case-insensitive matching. Only cast the ones
+    // known not to be text.
+    return is(column, PgCustomColumn)
+        ? PG_NON_TEXT_TYPE.test(sqlType)
+        : !PG_TEXT_TYPE.test(sqlType);
+};
+
+/** The SQL types of Drizzle's own Postgres text columns. */
+const PG_TEXT_TYPE = /^(text|varchar|char)(\s*\(\d+\))?$/;
+
+/**
+ * Built-in Postgres types that `LIKE` rejects, with any suffix, e.g.
+ * `numeric(10, 2)` or `timestamp with time zone`.
+ */
+const PG_NON_TEXT_TYPE =
+    /^(smallint|integer|int|int[248]|bigint|(small|big)?serial|decimal|numeric|real|double precision|float[48]?|money|bool|boolean|date|time|timetz|timestamp|timestamptz|interval|uuid|jsonb?|xml|bytea|inet|cidr|macaddr8?|bit|varbit|point|line|lseg|box|path|polygon|circle|tsvector|tsquery|(int[48]|num|ts|tstz|date)(multi)?range)(?![\w.])/;

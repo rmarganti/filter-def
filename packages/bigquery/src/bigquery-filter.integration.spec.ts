@@ -27,6 +27,10 @@ interface Row {
     a: { b: string };
     a_b: string;
     label: string;
+    count: number;
+    price: number;
+    active: boolean;
+    day: string;
 }
 
 describe.skipIf(!EMULATOR_HOST)("BigQuery engine (emulator)", () => {
@@ -55,16 +59,17 @@ describe.skipIf(!EMULATOR_HOST)("BigQuery engine (emulator)", () => {
         await bigquery.query(
             `CREATE TABLE ${TABLE} (
                 id INT64, name STRING, tier STRING, \`order\` STRING,
-                \`group\` STRING, a STRUCT<b STRING>, a_b STRING, label STRING
+                \`group\` STRING, a STRUCT<b STRING>, a_b STRING, label STRING,
+                count INT64, price NUMERIC, active BOOL, day DATE
             )`,
         );
         await bigquery.query(
-            `INSERT INTO ${TABLE} (id, name, tier, \`order\`, \`group\`, a, a_b, label) VALUES
-                (1, 'Alice', 'gold',     '1', 'x', STRUCT('p'), 'q', '50% off'),
-                (2, 'Bob',   'gold',     '2', 'y', STRUCT('q'), 'q', '500 apples'),
-                (3, 'Bob',   'silver',   '3', 'x', STRUCT('p'), 'z', 'snake_case'),
-                (4, 'Carol', 'platinum', '4', 'y', STRUCT('z'), 'z', 'snakeXcase'),
-                (5, 'Dave',  'silver',   '5', 'x', STRUCT('z'), 'z', 'C:\\\\dir')`,
+            `INSERT INTO ${TABLE} (id, name, tier, \`order\`, \`group\`, a, a_b, label, count, price, active, day) VALUES
+                (1, 'Alice', 'gold',     '1', 'x', STRUCT('p'), 'q', '50% off', 134, NUMERIC '19.99', TRUE, DATE '2024-05-06'),
+                (2, 'Bob',   'gold',     '2', 'y', STRUCT('q'), 'q', '500 apples', 250, NUMERIC '5.25', FALSE, DATE '2025-01-02'),
+                (3, 'Bob',   'silver',   '3', 'x', STRUCT('p'), 'z', 'snake_case', 341, NUMERIC '7.5', FALSE, DATE '2025-01-03'),
+                (4, 'Carol', 'platinum', '4', 'y', STRUCT('z'), 'z', 'snakeXcase', 7, NUMERIC '8.5', FALSE, DATE '2025-01-04'),
+                (5, 'Dave',  'silver',   '5', 'x', STRUCT('z'), 'z', 'C:\\\\dir', 8, NUMERIC '9.5', FALSE, DATE '2025-01-05')`,
         );
     }, 60_000);
 
@@ -153,5 +158,41 @@ describe.skipIf(!EMULATOR_HOST)("BigQuery engine (emulator)", () => {
         // Unescaped, "50%" also matched row 2, "500 apples".
         expect(await ids(filter({ label: "50%" }))).not.toContain(2);
         expect(await ids(filter({ labelI: "50%" }))).not.toContain(2);
+    });
+
+    it.each([
+        { field: "count", search: "34", expected: [1, 3] },
+        { field: "price", search: "9.9", expected: [1] },
+        { field: "active", search: "tru", expected: [1] },
+        { field: "day", search: "2024-05", expected: [1] },
+    ] as const)(
+        "contains matches the text form of a non-STRING column ($field)",
+        async ({ field, search, expected }) => {
+            const filter = bigqueryFilter<Row>().def({
+                search: { kind: "contains", field },
+                searchI: { kind: "contains", field, caseInsensitive: true },
+            });
+
+            expect(await ids(filter({ search }))).toEqual(expected);
+            expect(
+                await ids(filter({ searchI: search.toUpperCase() })),
+            ).toEqual(expected);
+        },
+    );
+
+    it("contains matches a mix of STRING and INT64 columns", async () => {
+        const filter = bigqueryFilter<Row>().def({
+            search: {
+                kind: "or",
+                conditions: [
+                    { kind: "contains", field: "label" },
+                    { kind: "contains", field: "count" },
+                ],
+            },
+        });
+
+        // Row 1 and 2 by label ("50% off", "500 apples"), row 2 also by count.
+        expect(await ids(filter({ search: "50" }))).toEqual([1, 2]);
+        expect(await ids(filter({ search: "134" }))).toEqual([1]);
     });
 });

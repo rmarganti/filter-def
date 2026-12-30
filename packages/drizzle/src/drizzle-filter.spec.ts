@@ -1,7 +1,33 @@
 import { PGlite } from "@electric-sql/pglite";
+import { citext as citextExtension } from "@electric-sql/pglite/contrib/citext";
+import type { SQL } from "drizzle-orm";
 import { and, eq, sql } from "drizzle-orm";
-import { integer, pgTable, serial, text } from "drizzle-orm/pg-core";
+import {
+    int as mysqlInt,
+    mysqlTable,
+    QueryBuilder as MySqlQueryBuilder,
+} from "drizzle-orm/mysql-core";
+import {
+    alias,
+    boolean,
+    char,
+    customType,
+    integer,
+    numeric,
+    pgEnum,
+    pgTable,
+    serial,
+    text,
+    timestamp,
+    uuid,
+    varchar,
+} from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
+import {
+    integer as sqliteInteger,
+    QueryBuilder as SQLiteQueryBuilder,
+    sqliteTable,
+} from "drizzle-orm/sqlite-core";
 import {
     beforeAll,
     beforeEach,
@@ -76,7 +102,7 @@ let client: PGlite;
 let db: ReturnType<typeof drizzle>;
 
 beforeAll(async () => {
-    client = new PGlite();
+    client = new PGlite({ extensions: { citext: citextExtension } });
     db = drizzle({ client });
 
     // Create the users table
@@ -314,6 +340,244 @@ describe("Contains Filter", () => {
             expect(result.map((u) => u.name)).toEqual([match]);
         },
     );
+});
+
+describe("Contains Filter on non-text columns", () => {
+    const moodEnum = pgEnum("mood", ["happy", "sad"]);
+    const citext = customType<{ data: string }>({ dataType: () => "citext" });
+    const money = customType<{ data: string }>({
+        dataType: () => "numeric(10, 2)",
+    });
+    const emailAddress = customType<{ data: string }>({
+        dataType: () => "email_address",
+    });
+
+    const itemsTable = pgTable("items", {
+        id: integer("id").primaryKey(),
+        count: integer("count").notNull(),
+        price: numeric("price", { precision: 10, scale: 2 }).notNull(),
+        ref: uuid("ref").notNull(),
+        mood: moodEnum("mood").notNull(),
+        active: boolean("active").notNull(),
+        createdAt: timestamp("created_at", { mode: "string" }).notNull(),
+        tags: varchar("tags", { length: 20 }).array().notNull(),
+        cost: money("cost").notNull(),
+        title: text("title").notNull(),
+        code: varchar("code", { length: 20 }).notNull(),
+        flag: char("flag", { length: 4 }).notNull(),
+        handle: citext("handle").notNull(),
+        // A domain over citext
+        email: emailAddress("email").notNull(),
+    });
+
+    const ids = async (where: SQL | undefined): Promise<number[]> => {
+        const rows = await db
+            .select({ id: itemsTable.id })
+            .from(itemsTable)
+            .where(where)
+            .orderBy(itemsTable.id);
+        return rows.map((row) => row.id);
+    };
+
+    // Drizzle 1.0 leaves out the table name, so ignore it.
+    const toSQL = (where: SQL | undefined): string =>
+        db
+            .select()
+            .from(itemsTable)
+            .where(where)
+            .toSQL()
+            .sql.replaceAll('"items".', "");
+
+    beforeAll(async () => {
+        await client.exec(`
+            CREATE EXTENSION citext;
+            CREATE DOMAIN email_address AS citext;
+            CREATE TYPE mood AS ENUM ('happy', 'sad');
+            CREATE TABLE items (
+                id INTEGER PRIMARY KEY,
+                count INTEGER NOT NULL,
+                price NUMERIC(10, 2) NOT NULL,
+                ref UUID NOT NULL,
+                mood mood NOT NULL,
+                active BOOLEAN NOT NULL,
+                created_at TIMESTAMP NOT NULL,
+                tags VARCHAR(20)[] NOT NULL,
+                cost NUMERIC(10, 2) NOT NULL,
+                title TEXT NOT NULL,
+                code VARCHAR(20) NOT NULL,
+                flag CHAR(4) NOT NULL,
+                handle CITEXT NOT NULL,
+                email email_address NOT NULL
+            );
+        `);
+        await db.insert(itemsTable).values([
+            {
+                id: 1,
+                count: 134,
+                price: "19.99",
+                ref: "aaaaaaaa-0000-4000-8000-000000000001",
+                mood: "happy",
+                active: true,
+                createdAt: "2024-05-06 07:08:09",
+                tags: ["red", "green"],
+                cost: "12.50",
+                title: "Plain",
+                code: "ABC",
+                flag: "xy",
+                handle: "JohnDoe",
+                email: "John@Example.com",
+            },
+            {
+                id: 2,
+                count: 250,
+                price: "5.00",
+                ref: "bbbbbbbb-0000-4000-8000-000000000002",
+                mood: "sad",
+                active: false,
+                createdAt: "2025-01-02 03:04:05",
+                tags: ["blue"],
+                cost: "7.00",
+                title: "Route 34",
+                code: "DEF",
+                flag: "zz",
+                handle: "bob",
+                email: "bob@smith.org",
+            },
+        ]);
+    });
+
+    const nonTextCases = [
+        { field: "count", search: "34" },
+        { field: "price", search: "9.9" },
+        { field: "ref", search: "aaa-0000" },
+        { field: "mood", search: "app" },
+        { field: "active", search: "tru" },
+        { field: "createdAt", search: "2024-05" },
+        { field: "tags", search: "gre" },
+        { field: "cost", search: "2.5" },
+    ] as const;
+
+    it.each(nonTextCases)(
+        "should match the text form of $field",
+        async ({ field, search }) => {
+            const filter = drizzleFilter(itemsTable).def({
+                search: { kind: "contains", field },
+            });
+
+            expect(await ids(filter({ search }))).toEqual([1]);
+        },
+    );
+
+    it.each(nonTextCases)(
+        "should match the text form of $field when case-insensitive",
+        async ({ field, search }) => {
+            const filter = drizzleFilter(itemsTable).def({
+                search: { kind: "contains", field, caseInsensitive: true },
+            });
+
+            expect(await ids(filter({ search: search.toUpperCase() }))).toEqual(
+                [1],
+            );
+        },
+    );
+
+    it("should match a mix of text and non-text columns", async () => {
+        const filter = drizzleFilter(itemsTable).def({
+            either: {
+                kind: "or",
+                conditions: [
+                    { kind: "contains", field: "title" },
+                    { kind: "contains", field: "count" },
+                ],
+            },
+            both: {
+                kind: "and",
+                conditions: [
+                    { kind: "contains", field: "title" },
+                    { kind: "contains", field: "count", caseInsensitive: true },
+                ],
+            },
+        });
+
+        expect(await ids(filter({ either: "34" }))).toEqual([1, 2]);
+        expect(await ids(filter({ both: "34" }))).toEqual([]);
+    });
+
+    it("should match wildcards literally on non-text columns", async () => {
+        const filter = drizzleFilter(itemsTable).def({
+            count: { kind: "contains" },
+            iCount: { kind: "contains", field: "count", caseInsensitive: true },
+        });
+
+        expect(await ids(filter({ count: "1%4" }))).toEqual([]);
+        expect(await ids(filter({ iCount: "1_4" }))).toEqual([]);
+    });
+
+    it("should cast columns of an aliased table", async () => {
+        const items = alias(itemsTable, "i");
+        const filter = drizzleFilter(items).def({
+            count: { kind: "contains" },
+        });
+
+        const rows = await db
+            .select({ id: items.id })
+            .from(items)
+            .where(filter({ count: "34" }));
+        expect(rows).toEqual([{ id: 1 }]);
+    });
+
+    it("should not cast text columns", () => {
+        const filter = drizzleFilter(itemsTable).def({
+            title: { kind: "contains" },
+            code: { kind: "contains", caseInsensitive: true },
+            flag: { kind: "contains" },
+        });
+
+        const query = toSQL(filter({ title: "a", code: "b", flag: "c" }));
+        expect(query).toContain(`"title" like $1 escape '!'`);
+        expect(query).toContain(`"code" ilike $2 escape '!'`);
+        expect(query).toContain(`"flag" like $3 escape '!'`);
+    });
+
+    it("should keep citext columns case-insensitive", async () => {
+        const filter = drizzleFilter(itemsTable).def({
+            handle: { kind: "contains" },
+            email: { kind: "contains" },
+        });
+
+        expect(toSQL(filter({ handle: "a", email: "b" }))).not.toMatch(/cast/i);
+        expect(await ids(filter({ handle: "johnd" }))).toEqual([1]);
+        expect(await ids(filter({ email: "john@example" }))).toEqual([1]);
+    });
+
+    it("should not cast on MySQL or SQLite", () => {
+        const mysqlItems = mysqlTable("items", { count: mysqlInt("count") });
+        const sqliteItems = sqliteTable("items", {
+            count: sqliteInteger("count"),
+        });
+
+        const mysqlWhere = drizzleFilter(mysqlItems).def({
+            count: { kind: "contains" },
+        })({ count: "3" });
+        const sqliteWhere = drizzleFilter(sqliteItems).def({
+            count: { kind: "contains" },
+        })({ count: "3" });
+
+        expect(
+            new MySqlQueryBuilder()
+                .select()
+                .from(mysqlItems)
+                .where(mysqlWhere)
+                .toSQL().sql,
+        ).toContain("where `items`.`count` like ? escape '!'");
+        expect(
+            new SQLiteQueryBuilder()
+                .select()
+                .from(sqliteItems)
+                .where(sqliteWhere)
+                .toSQL().sql,
+        ).toContain(`where "items"."count" like ? escape '!'`);
+    });
 });
 
 describe("InArray Filter", () => {
