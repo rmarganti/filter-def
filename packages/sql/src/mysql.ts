@@ -4,7 +4,8 @@ import type { SqlFilterFactory } from "./sql-filter.ts";
 import { createSqlFilter } from "./sql-filter.ts";
 
 /**
- * A query ready for `mysql2`'s `query()` or `execute()`.
+ * A query ready for `mysql2`'s `execute()`. Only use `query()` with mysql2
+ * 3.17.0 or later: older versions expand object values into raw SQL.
  */
 export interface MySqlQuery {
     sql: string;

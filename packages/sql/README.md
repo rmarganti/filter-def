@@ -51,11 +51,13 @@ A filter returns a SQL fragment, not a string. Put it inside the `sql` tag, whic
 
 Interpolated filters and other `sql` results are inlined. Everything else becomes a bound parameter. The result is the object your driver expects:
 
-| Import                     | Result              | Driver call                                    |
-| -------------------------- | ------------------- | ---------------------------------------------- |
-| `@filter-def/sql/postgres` | `{ text, values }`  | `pool.query(query)`                            |
-| `@filter-def/sql/mysql`    | `{ sql, values }`   | `connection.execute(query)` or `.query(query)` |
-| `@filter-def/sql/bigquery` | `{ query, params }` | `bigquery.query(query)`                        |
+| Import                     | Result              | Driver call                 |
+| -------------------------- | ------------------- | --------------------------- |
+| `@filter-def/sql/postgres` | `{ text, values }`  | `pool.query(query)`         |
+| `@filter-def/sql/mysql`    | `{ sql, values }`   | `connection.execute(query)` |
+| `@filter-def/sql/bigquery` | `{ query, params }` | `bigquery.query(query)`     |
+
+> **MySQL:** prefer `execute()`. If you use `query()`, use `mysql2` 3.17.0 or later. Older versions expand object values into raw SQL, so unvalidated input like `{ name: { name: 1 } }` can change the condition.
 
 To get the SQL for a filter on its own:
 
@@ -94,7 +96,7 @@ Postgres matches quoted names exactly. If your TypeScript field is `isActive` an
 
 ## Nested fields
 
-- **BigQuery:** dotted paths map to STRUCT fields. `address.city` becomes `` `address`.`city` ``.
+- **BigQuery:** dotted paths map to STRUCT fields. `address.city` becomes `` `address`.`city` ``. Renaming the parent applies here too: with `columns: { address: "addr" }`, it becomes `` `addr`.`city` ``.
 - **Postgres and MySQL:** dotted paths throw when you define the filter. Map them to a column with `columns`, or use a custom filter for JSON columns.
 
 ## Filter Types
