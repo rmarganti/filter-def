@@ -24,6 +24,7 @@ import {
     lte,
     ne,
     or,
+    sql,
 } from "drizzle-orm";
 
 // ----------------------------------------------------------------
@@ -194,9 +195,9 @@ const compileFilterDef = <Entity, TFilterDef extends DrizzleFilterDef<Entity>>(
                 continue;
             }
 
-            const sql = compiler(filterValue);
-            if (sql) {
-                conditions.push(sql);
+            const condition = compiler(filterValue);
+            if (condition) {
+                conditions.push(condition);
             }
         }
 
@@ -221,9 +222,14 @@ const compileFilterField = <Entity>(
     key: string,
     filterField: DrizzleFilterField<Entity> | ((input: any) => SQL | undefined),
 ): CompiledFilterField => {
-    // Custom filter - call the function directly with input
+    // Custom filter - call the function directly with input. The result is
+    // wrapped, because Drizzle's `and()` doesn't wrap its operands, and an `OR`
+    // inside would change the meaning of the surrounding conditions.
     if (typeof filterField === "function") {
-        return (filterValue) => filterField(filterValue);
+        return (filterValue) => {
+            const condition = filterField(filterValue);
+            return condition ? sql`(${condition})` : undefined;
+        };
     }
 
     switch (filterField.kind) {
@@ -311,11 +317,9 @@ const compilePrimitiveFilter = <Entity>(
 
         case "contains": {
             const containsFilter = filterField as ContainsFilter<Entity>;
-            if (containsFilter.caseInsensitive) {
-                return (filterValue) =>
-                    ilike(column, `%${String(filterValue)}%`);
-            }
-            return (filterValue) => like(column, `%${String(filterValue)}%`);
+            const operator = containsFilter.caseInsensitive ? ilike : like;
+            return (filterValue) =>
+                sql`${operator(column, containsPattern(filterValue))} escape '!'`;
         }
 
         case "inArray":
@@ -346,3 +350,11 @@ const compilePrimitiveFilter = <Entity>(
             return () => undefined;
     }
 };
+
+/**
+ * Builds a `LIKE` pattern that matches the search text literally. Must be used
+ * with `escape '!'`: SQLite has no default escape character, and no spelling of
+ * a backslash literal is valid in Postgres, MySQL, and SQLite alike.
+ */
+const containsPattern = (filterValue: unknown): string =>
+    `%${String(filterValue).replace(/[!%_]/g, "!$&")}%`;
