@@ -9,7 +9,14 @@ import type {
     ValidateFilterDef,
 } from "@filter-def/core";
 import type { Dialect, SqlFragment } from "./fragment.ts";
-import { fragment, join, parens, raw } from "./fragment.ts";
+import {
+    assertDialect,
+    fragment,
+    join,
+    parens,
+    raw,
+    withDialect,
+} from "./fragment.ts";
 
 // ----------------------------------------------------------------
 // Core Types
@@ -131,7 +138,9 @@ const compileFilterDef = <Entity>(
         }),
     );
 
-    return (filterInput) => {
+    const buildCondition = (
+        filterInput: Record<string, unknown> | undefined,
+    ): SqlFragment => {
         if (!filterInput) return TRUE;
 
         const conditions: SqlFragment[] = [];
@@ -152,6 +161,9 @@ const compileFilterDef = <Entity>(
         // Wrap so the result is safe next to any operator in the outer query.
         return parens(join(conditions, " AND "));
     };
+
+    return (filterInput) =>
+        withDialect(buildCondition(filterInput), dialect.name);
 };
 
 type ColumnResolver = (fieldPath: string) => SqlFragment;
@@ -212,7 +224,10 @@ const compileFilterField = <Entity>(
     if (typeof filterField === "function") {
         return (filterValue) => {
             const result = filterField(filterValue);
-            return result ? parens(result) : undefined;
+            if (!result) return undefined;
+
+            assertDialect(result, context.dialect.name);
+            return parens(result);
         };
     }
 

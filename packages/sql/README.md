@@ -67,7 +67,12 @@ const { text, values } = sql`${userFilter({ name: "John" })}`;
 
 When no filters apply, the filter returns `TRUE`, so `WHERE ${where}` is always valid.
 
-Use each filter with the `sql` tag from the same import. A Postgres filter inside the MySQL tag produces Postgres quoting. If one file needs two databases, rename one tag:
+Two mistakes throw an error when the query is built:
+
+- Putting a filter in a plain string instead of the `sql` tag.
+- Mixing databases, like a Postgres filter inside the MySQL `sql` tag.
+
+If one file needs two databases, rename one tag:
 
 ```typescript
 import { sql, postgresFilter } from "@filter-def/sql/postgres";

@@ -13,6 +13,8 @@ export interface PostgresQuery {
 }
 
 const postgresDialect: Dialect<PostgresQuery> = {
+    name: "postgres",
+
     quoteIdentifier: (name) => `"${name.replace(/"/g, '""')}"`,
 
     allowsNestedPaths: false,

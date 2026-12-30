@@ -13,6 +13,8 @@ interface FragmentParts {
     readonly strings: readonly string[];
     /** Values that become bound parameters, one between each pair of strings. */
     readonly args: readonly unknown[];
+    /** Set on every fragment handed to the user, unset on internal ones. */
+    readonly dialect?: DialectName;
 }
 
 /**
@@ -24,10 +26,18 @@ export interface SqlFragment {
     readonly [FRAGMENT]: FragmentParts;
 }
 
-const makeFragment = (
-    strings: readonly string[],
-    args: readonly unknown[],
-): SqlFragment => ({ [FRAGMENT]: { strings, args } });
+const makeFragment = (parts: FragmentParts): SqlFragment =>
+    // Not enumerable, so drivers only see their own keys.
+    Object.defineProperty({ [FRAGMENT]: parts }, Symbol.toPrimitive, {
+        value: throwUsedAsString,
+    });
+
+const throwUsedAsString = (): never => {
+    throw new TypeError(
+        "SQL fragment used as a plain string. Put it inside the `sql` tag, " +
+            "ie. sql`SELECT * FROM users WHERE ${where}`.",
+    );
+};
 
 export const isFragment = (value: unknown): value is SqlFragment =>
     typeof value === "object" && value !== null && FRAGMENT in value;
@@ -63,13 +73,14 @@ export const fragment = (
         }
     }
 
-    return makeFragment(outStrings, args);
+    return makeFragment({ strings: outStrings, args });
 };
 
 /**
  * Raw SQL text with no parameters. Never pass user input here.
  */
-export const raw = (text: string): SqlFragment => makeFragment([text], []);
+export const raw = (text: string): SqlFragment =>
+    makeFragment({ strings: [text], args: [] });
 
 /**
  * Joins fragments with a raw separator.
@@ -97,10 +108,14 @@ export const parens = (inner: SqlFragment): SqlFragment =>
 // Dialects
 // ----------------------------------------------------------------
 
+export type DialectName = "postgres" | "mysql" | "bigquery";
+
 /**
  * Everything that differs between databases.
  */
 export interface Dialect<TQuery> {
+    name: DialectName;
+
     /** Quotes a single identifier segment (no dots). */
     quoteIdentifier: (name: string) => string;
 
@@ -122,6 +137,30 @@ export interface Dialect<TQuery> {
 }
 
 /**
+ * Labels a fragment with its dialect, before handing it to the user.
+ */
+export const withDialect = (
+    fragment: SqlFragment,
+    dialect: DialectName,
+): SqlFragment => makeFragment({ ...fragment[FRAGMENT], dialect });
+
+/**
+ * Throws if a fragment from the user was built for another dialect.
+ */
+export const assertDialect = (
+    fragment: SqlFragment,
+    expected: DialectName,
+): void => {
+    const { dialect } = fragment[FRAGMENT];
+    if (dialect !== expected) {
+        throw new Error(
+            `Can't use a ${dialect} fragment in a ${expected} query. ` +
+                `Import the filter and the \`sql\` tag from the same path.`,
+        );
+    }
+};
+
+/**
  * The `sql` template tag for a dialect. The result is both a fragment (so it
  * can be nested) and the driver-ready query object.
  */
@@ -133,6 +172,10 @@ export type SqlTag<TQuery> = (
 export const createSqlTag =
     <TQuery>(dialect: Dialect<TQuery>): SqlTag<TQuery> =>
     (strings, ...values) => {
-        const result = fragment(strings, ...values);
+        for (const value of values) {
+            if (isFragment(value)) assertDialect(value, dialect.name);
+        }
+
+        const result = withDialect(fragment(strings, ...values), dialect.name);
         return Object.assign(result, dialect.render(result));
     };

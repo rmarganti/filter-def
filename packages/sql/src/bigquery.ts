@@ -12,6 +12,8 @@ export interface BigQueryQuery {
 }
 
 const bigqueryDialect: Dialect<BigQueryQuery> = {
+    name: "bigquery",
+
     quoteIdentifier: (name) => `\`${name.replace(/[`\\]/g, "\\$&")}\``,
 
     // Dotted paths map to STRUCT fields.

@@ -13,6 +13,8 @@ export interface MySqlQuery {
 }
 
 const mysqlDialect: Dialect<MySqlQuery> = {
+    name: "mysql",
+
     quoteIdentifier: (name) => `\`${name.replace(/`/g, "``")}\``,
 
     allowsNestedPaths: false,
