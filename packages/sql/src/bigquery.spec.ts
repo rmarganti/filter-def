@@ -100,6 +100,36 @@ describe("bigquery SQL output", () => {
         expect(render(filter({ name: "x" })).query).toBe("`we\\`ird` = @p0");
     });
 
+    it("applies a renamed parent to nested paths", () => {
+        const filter = bigqueryFilter<Employee>({
+            columns: { address: "e.addr" },
+        }).def({
+            city: { kind: "eq", field: "address.city" },
+            minLat: { kind: "gte", field: "address.geo.lat" },
+        });
+
+        expect(render(filter({ city: "NYC", minLat: 40 })).query).toBe(
+            "(`e`.`addr`.`city` = @p0 AND `e`.`addr`.`geo`.`lat` >= @p1)",
+        );
+    });
+
+    it("prefers the most specific rename", () => {
+        const filter = bigqueryFilter<Employee>({
+            columns: {
+                address: "addr",
+                "address.geo": "location",
+                "address.city": "town",
+            },
+        }).def({
+            city: { kind: "eq", field: "address.city" },
+            minLat: { kind: "gte", field: "address.geo.lat" },
+        });
+
+        expect(render(filter({ city: "NYC", minLat: 40 })).query).toBe(
+            "(`town` = @p0 AND `location`.`lat` >= @p1)",
+        );
+    });
+
     it("only exposes driver keys", () => {
         expect(Object.keys(sql`SELECT ${1}`)).toEqual(["query", "params"]);
     });

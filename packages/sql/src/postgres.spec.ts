@@ -142,6 +142,13 @@ describe("postgres SQL output", () => {
                 city: { kind: "eq", field: "address.city" },
             }),
         ).toThrow(/Nested field path "address.city"/);
+
+        // Renaming the parent doesn't make its nested fields columns.
+        expect(() =>
+            postgresFilter<Employee>({ columns: { address: "addr" } }).def({
+                city: { kind: "eq", field: "address.city" },
+            }),
+        ).toThrow(/Nested field path "address.city"/);
     });
 
     it("only exposes driver keys", () => {

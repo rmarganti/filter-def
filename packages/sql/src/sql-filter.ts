@@ -23,6 +23,7 @@ export interface SqlFilterOptions<Entity> {
      * Column names that differ from the entity's field names. Fields not
      * listed here are used exactly as written. Dots in a column name are
      * treated as qualifiers, ie. `{ name: "u.name" }` becomes `"u"."name"`.
+     * Renaming a parent also applies to its nested paths (BigQuery only).
      */
     columns?: Partial<Record<FieldPath<Entity>, string>>;
 }
@@ -169,18 +170,39 @@ const createColumnResolver =
         const columns = options.columns as Record<string, string> | undefined;
         const renamed = columns?.[fieldPath];
 
-        if (renamed === undefined && fieldPath.includes(".")) {
-            if (!dialect.allowsNestedPaths) {
-                throw new Error(
-                    `Nested field path "${fieldPath}" is not supported by this dialect. ` +
-                        `Map it to a column with the \`columns\` option, or use a custom filter.`,
-                );
-            }
+        if (
+            renamed === undefined &&
+            fieldPath.includes(".") &&
+            !dialect.allowsNestedPaths
+        ) {
+            throw new Error(
+                `Nested field path "${fieldPath}" is not supported by this dialect. ` +
+                    `Map it to a column with the \`columns\` option, or use a custom filter.`,
+            );
         }
 
-        const column = renamed ?? fieldPath;
+        const column = renamed ?? renameClosestParent(columns, fieldPath);
         return raw(column.split(".").map(dialect.quoteIdentifier).join("."));
     };
+
+/**
+ * Applies the rename of the closest renamed parent, ie. with
+ * `{ address: "addr" }`, `address.city` becomes `addr.city`.
+ */
+const renameClosestParent = (
+    columns: Record<string, string> | undefined,
+    fieldPath: string,
+): string => {
+    for (
+        let end = fieldPath.lastIndexOf(".");
+        end > 0;
+        end = fieldPath.lastIndexOf(".", end - 1)
+    ) {
+        const renamed = columns?.[fieldPath.slice(0, end)];
+        if (renamed !== undefined) return renamed + fieldPath.slice(end);
+    }
+    return fieldPath;
+};
 
 const compileFilterField = <Entity>(
     context: CompileContext,
